@@ -476,6 +476,32 @@
     color: var(--maths); margin-bottom: 10px;
   }
 
+
+  /* ---- pyq progress page ---- */
+  .pace-link { cursor: pointer; }
+  .pace-link:hover .pace-key { color: var(--ink); }
+  .pace-link:hover .pace-go { color: #F2F2F2; transform: translateX(3px); }
+  .pace-link:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  .pace-go { display: inline-block; color: var(--maths); margin-left: 8px; }
+  .pyq-hero { background: var(--panel); border: 3px solid var(--panel-edge); box-shadow: 5px 5px 0 var(--shadow); padding: 16px; margin-bottom: 26px; }
+  .pyq-hero-title.pixel { font-size: 11px; display: block; margin-bottom: 16px; color: #F2F2F2; }
+  .pyq-hero-body { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+  .pyq-ring { position: relative; width: 150px; height: 150px; flex-shrink: 0; margin: 0 auto; }
+  .pyq-ring svg { display: block; width: 100%; height: 100%; }
+  .pyq-ring-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .pyq-ring-pct.pixel { font-size: 13px; color: #F2F2F2; text-shadow: 2px 2px 0 var(--shadow); }
+  .pyq-ring-frac { font-size: 16px; color: var(--ink-dim); margin-top: 8px; position: relative; top: -2px; }
+  .pyq-bars { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+  .pyq-bar-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 7px; flex-wrap: wrap; }
+  .pyq-bar-name.pixel { font-size: 10px; display: flex; align-items: center; gap: 8px; }
+  .pyq-bar-stat { font-size: 17px; color: var(--ink-dim); position: relative; top: -2px; text-align: right; }
+  .pyq-tip {
+    position: fixed; z-index: 9999; pointer-events: none; display: none; white-space: nowrap;
+    background: var(--panel); border: 3px solid var(--ink); box-shadow: 4px 4px 0 var(--shadow);
+    padding: 6px 10px; font-family: 'VT323', monospace; font-size: 18px; color: var(--ink); line-height: 1.2;
+  }
+  .pyq-tip-count { display: block; margin-top: 2px; }
+
   /* ---- pace / projection ---- */
   .pace-box { background: var(--panel); border: 3px solid var(--panel-edge); padding: 16px; box-shadow: 5px 5px 0 var(--shadow); margin-bottom: 20px; }
   .pace-title.pixel { font-size: 11px; display: block; margin-bottom: 14px; color: #F2F2F2; }
@@ -2069,6 +2095,7 @@ function goSubject(subject) { state.nav = { level: "subject", subject, moduleInd
 function goModule(subject, moduleIndex) { state.nav = { level: "module", subject, moduleIndex, chapterIdx: null }; render(); }
 function goChapter(subject, moduleIndex, chapterIdx) { state.nav = { level: "chapter", subject, moduleIndex, chapterIdx }; render(); }
 function goHeatmap() { state.nav = { level: "heatmap", subject: null, moduleIndex: null, chapterIdx: null }; render(); }
+function goPyq() { state.nav = { level: "pyqs" }; render(); }
 function goStats() { state.nav = { level: "stats", statsPeriod: "day", statsOffset: 0 }; state.statsWeekOffset = 0; render(); }
 function shiftWeekGlance(delta) {
   state.statsWeekOffset = Math.max(0, (state.statsWeekOffset || 0) + delta);
@@ -2083,6 +2110,7 @@ function goBack() {
   else if (n.level === "heatmap") goLanding();
   else if (n.level === "calendar") goLanding();
   else if (n.level === "stats") goLanding();
+  else if (n.level === "pyqs") goStats();
   else if (n.level === "timer") goLanding();
 }
 function setStatsPeriod(period) {
@@ -2471,6 +2499,7 @@ function render() {
   autoApplyFreezes();
   const app = document.getElementById("app");
   app.innerHTML = "";
+  hidePyqTip();
 
   const overall = overallAgg(state.progress);
 
@@ -2518,6 +2547,7 @@ function render() {
   else if (n.level === "heatmap") app.appendChild(renderHeatmap());
   else if (n.level === "calendar") app.appendChild(renderCalendar());
   else if (n.level === "stats") app.appendChild(renderStats());
+  else if (n.level === "pyqs") app.appendChild(renderPyqPage());
   else if (n.level === "timer") app.appendChild(renderTimer());
 }
 
@@ -2982,10 +3012,171 @@ function renderPaceBox() {
 
   box.appendChild(row("Last 7 days", `${p7.total} q \u00b7 ${p7.perDay.toFixed(1)}/day`));
   box.appendChild(row("Last 30 days", `${p30.total} q \u00b7 ${p30.perDay.toFixed(1)}/day`));
+  const pyqRow = el("div", { class: "pace-row pace-link", role: "button", tabindex: "0", title: "Open PYQ progress", onclick: goPyq }, [
+    el("span", { class: "pace-key", text: "Total PYQs solved" }),
+    el("span", { class: "pace-val" }, [
+      document.createTextNode(String(pyqOverallDone())),
+      el("span", { class: "pace-go pixel", style: "font-size:10px", text: ">" }),
+    ]),
+  ]);
+  pyqRow.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); goPyq(); } });
+  box.appendChild(pyqRow);
   box.appendChild(row("Qs to next %", `${nextPct.needed}q to ${nextPct.nextPct}%`));
   box.appendChild(row("Best day (30d)", `${bestDayTotalForLastDays(30)} q`));
 
   return box;
+}
+
+/* ================= PYQ progress page =================
+   Reached only from the stats page (Pace & Projection -> Total PYQs solved).
+   PYQ counts live in state.pyq; totals per subject are fixed here. */
+const PYQ_TOTALS = { Maths: 5953, Physics: 5992, Chemistry: 5980 };
+function pyqSubjectDone(subject) {
+  let t = 0;
+  Object.values(state.pyq[subject] || {}).forEach((mod) => Object.values(mod).forEach((v) => { t += v; }));
+  return t;
+}
+function pyqSubjectTotal(subject) { return PYQ_TOTALS[subject] || 0; }
+function pyqOverallDone() { return SUBJECTS.reduce((s, x) => s + pyqSubjectDone(x), 0); }
+function pyqOverallTotal() { return SUBJECTS.reduce((s, x) => s + pyqSubjectTotal(x), 0); }
+function pyqPctText(done, total) { return `${(total === 0 ? 0 : (done / total) * 100).toFixed(2)}%`; }
+
+let pyqTipEl = null;
+function hidePyqTip() { if (pyqTipEl) pyqTipEl.style.display = "none"; }
+function showPyqTip(ev, name, count, accent) {
+  if (!pyqTipEl) {
+    pyqTipEl = el("div", { class: "pyq-tip" }, [el("span", { class: "pyq-tip-name" }), el("span", { class: "pyq-tip-count" })]);
+    document.body.appendChild(pyqTipEl);
+  }
+  pyqTipEl.firstChild.textContent = name;
+  const c = pyqTipEl.lastChild;
+  c.textContent = `${count} PYQ${count === 1 ? "" : "s"} solved`;
+  c.style.color = accent;
+  pyqTipEl.style.display = "block";
+  const pad = 14;
+  let x = ev.clientX + pad, y = ev.clientY + pad;
+  const w = pyqTipEl.offsetWidth, h = pyqTipEl.offsetHeight;
+  if (x + w > window.innerWidth - 6) x = Math.max(6, ev.clientX - w - pad);
+  if (y + h > window.innerHeight - 6) y = Math.max(6, ev.clientY - h - pad);
+  pyqTipEl.style.left = x + "px";
+  pyqTipEl.style.top = y + "px";
+}
+
+// Segmented pixel-style ring: N blocks around a circle, filled clockwise from the top.
+function pyqRing(done, total, accent) {
+  const NS = "http://www.w3.org/2000/svg";
+  const N = 40, cx = 60, cy = 60, rIn = 42, rOut = 54, gap = 2.2;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 120 120");
+  const p = total === 0 ? 0 : done / total;
+  const filled = done > 0 ? Math.max(1, Math.round(p * N)) : 0;
+  const pt = (r, deg) => {
+    const a = ((deg - 90) * Math.PI) / 180;
+    return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+  };
+  const span = 360 / N;
+  for (let i = 0; i < N; i++) {
+    const a0 = i * span + gap / 2, a1 = (i + 1) * span - gap / 2;
+    const [x1, y1] = pt(rOut, a0), [x2, y2] = pt(rOut, a1), [x3, y3] = pt(rIn, a1), [x4, y4] = pt(rIn, a0);
+    const seg = document.createElementNS(NS, "path");
+    seg.setAttribute("d", `M${x1.toFixed(2)} ${y1.toFixed(2)} A${rOut} ${rOut} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} L${x3.toFixed(2)} ${y3.toFixed(2)} A${rIn} ${rIn} 0 0 0 ${x4.toFixed(2)} ${y4.toFixed(2)} Z`);
+    seg.setAttribute("fill", i < filled ? accent : "var(--panel-edge)");
+    seg.setAttribute("stroke", "var(--shadow)");
+    seg.setAttribute("stroke-width", "1.5");
+    svg.appendChild(seg);
+  }
+  return svg;
+}
+
+function buildPyqLegend(t, max) {
+  const legend = el("div", { class: "heatmap-legend" });
+  legend.appendChild(el("span", { class: "heatmap-legend-label", text: "0" }));
+  [0, 25, 50, 75, 100].forEach((p) => {
+    const empty = p <= 0;
+    legend.appendChild(el("span", {
+      class: empty ? "heatmap-legend-swatch empty" : "heatmap-legend-swatch",
+      style: empty ? "" : `background: color-mix(in srgb, ${t.accent} ${Math.max(18, p)}%, var(--panel) ${100 - Math.max(18, p)}%);`,
+    }));
+  });
+  legend.appendChild(el("span", { class: "heatmap-legend-label", text: max > 0 ? String(max) : "MAX" }));
+  return legend;
+}
+
+function renderPyqPage() {
+  const wrap = el("div");
+  wrap.appendChild(crumbs(["Home", "Stats", "PYQs"], (i) => { if (i === 0) goHome(); else if (i === 1) goStats(); }));
+
+  // ---- progress panel: 1 ring (overall) + 3 bars (subjects) ----
+  const oDone = pyqOverallDone(), oTotal = pyqOverallTotal();
+  const ring = el("div", { class: "pyq-ring" }, [
+    pyqRing(oDone, oTotal, "#F2F2F2"),
+    el("div", { class: "pyq-ring-center" }, [
+      el("div", { class: "pyq-ring-pct pixel", text: pyqPctText(oDone, oTotal) }),
+      el("div", { class: "pyq-ring-frac", text: `${oDone}/${oTotal}` }),
+    ]),
+  ]);
+  const bars = el("div", { class: "pyq-bars" });
+  SUBJECTS.forEach((subject) => {
+    const t = THEME[subject];
+    const d = pyqSubjectDone(subject), tot = pyqSubjectTotal(subject);
+    bars.appendChild(el("div", {}, [
+      el("div", { class: "pyq-bar-top" }, [
+        el("div", { class: "pyq-bar-name pixel" }, [
+          el("span", { class: "heatmap-dot", style: `background:${t.accent}` }),
+          el("span", { text: subject.toUpperCase() }),
+        ]),
+        el("span", { class: "pyq-bar-stat", text: `${d}/${tot} \u00b7 ${pyqPctText(d, tot)}` }),
+      ]),
+      pixelBar(d, tot, t.accent, 20, 12),
+    ]));
+  });
+  wrap.appendChild(el("div", { class: "pyq-hero" }, [
+    el("span", { class: "pyq-hero-title pixel", text: "PYQ PROGRESS" }),
+    el("div", { class: "pyq-hero-body" }, [ring, bars]),
+  ]));
+
+  // ---- PYQ heatmap (brightest tile = chapter with the most PYQs in that subject) ----
+  wrap.appendChild(el("div", { class: "heatmap-note", text: "BRIGHTER TILE = MORE PYQS SOLVED. HOVER FOR COUNT. TAP TO JUMP." }));
+  SUBJECTS.forEach((subject) => {
+    const t = THEME[subject];
+    let max = 0;
+    CURRICULUM[subject].forEach((mod, mi) => mod.chapters.forEach((_, ci) => {
+      max = Math.max(max, state.pyq[subject][mi + 1][ci + 1]);
+    }));
+    const block = el("div", { class: "heatmap-subject" });
+    block.appendChild(el("div", { class: "heatmap-subject-title" }, [
+      el("div", { class: "heatmap-subject-name pixel" }, [
+        el("span", { class: "heatmap-dot", style: `background:${t.accent}` }),
+        el("span", { text: subject.toUpperCase() }),
+      ]),
+      buildPyqLegend(t, max),
+    ]));
+    CURRICULUM[subject].forEach((mod, mi) => {
+      const m = mi + 1;
+      const row = el("div", { class: "heatmap-row" });
+      row.appendChild(el("span", { class: "heatmap-modlabel", text: `M${m}` }));
+      const tiles = el("div", { class: "heatmap-tiles" });
+      mod.chapters.forEach((chConfig, ci) => {
+        const c = ci + 1;
+        const count = state.pyq[subject][m][c];
+        const intensity = max > 0 ? (count / max) * 100 : 0;
+        const tile = el("button", {
+          class: count <= 0 ? "heatmap-tile empty" : "heatmap-tile",
+          style: count <= 0 ? "" : `background: color-mix(in srgb, ${t.accent} ${Math.max(18, intensity)}%, var(--panel) ${100 - Math.max(18, intensity)}%);`,
+          "aria-label": `${chConfig.name} \u2014 ${count} PYQs solved`,
+          onclick: () => goChapter(subject, m, c),
+        });
+        tile.addEventListener("mouseenter", (ev) => showPyqTip(ev, chConfig.name, count, t.accent));
+        tile.addEventListener("mousemove", (ev) => showPyqTip(ev, chConfig.name, count, t.accent));
+        tile.addEventListener("mouseleave", hidePyqTip);
+        tiles.appendChild(tile);
+      });
+      row.appendChild(tiles);
+      block.appendChild(row);
+    });
+    wrap.appendChild(block);
+  });
+  return wrap;
 }
 
 function renderStats() {
