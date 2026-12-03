@@ -749,9 +749,11 @@
   .pdf-swatches { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
   .pdf-swatch { width: 22px; height: 22px; border: 3px solid var(--shadow); cursor: pointer; padding: 0; }
   .pdf-swatch.on { border-color: #F2F2F2; }
-  .pdf-section-line { font-size: 17px; color: var(--maths); min-height: 0; margin-top: 8px; word-break: break-word; }
+  .pdf-section-line { display: flex; align-items: baseline; gap: 6px; flex: 0 0 auto; font-size: 17px; line-height: 20px; height: 20px; color: var(--maths); min-height: 0; margin-top: 8px; overflow: hidden; white-space: nowrap; }
+  .pdf-section-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pdf-section-pages { flex: 0 0 auto; white-space: nowrap; }
   .pdf-section-line:empty { display: none; }
-  .pdf-bm-filter { width: 100%; margin: 10px 0; }
+  .pdf-bm-filter { width: 100%; box-sizing: border-box; margin: 10px 0; flex: 0 0 auto; }
   .pdf-bm-list { overflow-y: auto; flex: 1 1 auto; min-height: 80px; scrollbar-color: #5A5D62 #1B1C1E; }
   .pdf-mini {
     font-family: 'Press Start 2P', monospace; font-size: 8px; padding: 8px 8px; border: 3px solid var(--panel-edge);
@@ -777,6 +779,41 @@
   .bm-pages { font-size: 15px; color: var(--bm); flex-shrink: 0; }
   .bm-desc { font-size: 18px; color: var(--ink-dim); margin: 8px 0 8px 38px; white-space: pre-wrap; word-break: break-word; }
   .bm-actions { display: flex; gap: 8px; margin-left: 38px; }
+
+  /* ---- nested bookmarks (flat list, no indent) ---- */
+  .bm-head { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .bm-item.sub { border-style: dashed dashed dashed solid; background: color-mix(in srgb, var(--bm) 7%, var(--bg)); }
+  .bm-item.sub.active { background: color-mix(in srgb, var(--bm) 22%, var(--bg)); }
+  .bm-kids {
+    flex-shrink: 0; height: 30px; min-width: 38px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    border: 3px solid var(--panel-edge); background: var(--panel); color: var(--ink-dim); cursor: pointer;
+    font-family: 'Press Start 2P', monospace; font-size: 9px; line-height: 1;
+  }
+  .bm-kids.on { border-color: var(--bm); color: var(--bm); }
+  .bm-caret { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid currentColor; transition: transform .12s; transform: rotate(-90deg); }
+  .bm-kids.on .bm-caret { transform: rotate(0deg); }
+  .bm-item.bm-dragging { opacity: .35; }
+  .bm-item.bm-drop-target { outline: 3px dashed var(--maths); outline-offset: 2px; background: color-mix(in srgb, var(--maths) 16%, var(--bg)); }
+  .bm-ghost {
+    position: fixed; z-index: 100001; pointer-events: none; max-width: 260px; padding: 8px 12px; background: var(--panel); color: var(--ink);
+    border: 3px solid var(--maths); box-shadow: 4px 4px 0 var(--shadow); font-family: 'VT323', monospace; font-size: 21px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .bm-root-drop {
+    position: sticky; top: 0; z-index: 2; margin-bottom: 8px; padding: 10px 8px; text-align: center; background: var(--panel);
+    border: 2px dashed var(--ink-muted); color: var(--ink-dim); font-family: 'Press Start 2P', monospace; font-size: 8px; line-height: 1.6;
+  }
+  .bm-root-drop.on { border-color: var(--maths); color: var(--maths); background: color-mix(in srgb, var(--maths) 14%, var(--panel)); }
+  .bm-actions { flex-wrap: wrap; }
+
+  /* ---- in-app confirm dialog ---- */
+  .bt-confirm-overlay { position: fixed; inset: 0; z-index: 100000; background: rgba(0,0,0,.72); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .bt-confirm-box { width: 100%; max-width: 420px; background: var(--panel); border: 3px solid var(--ink); box-shadow: 6px 6px 0 var(--shadow); padding: 18px; }
+  .bt-confirm-title { font-family: 'Press Start 2P', monospace; font-size: 11px; color: var(--physics); letter-spacing: 1px; margin-bottom: 14px; line-height: 1.5; }
+  .bt-confirm-msg { font-family: 'VT323', monospace; font-size: 21px; color: var(--ink-dim); white-space: pre-wrap; word-break: break-word; margin-bottom: 18px; line-height: 1.25; }
+  .bt-confirm-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+  .bt-confirm-actions .pdf-mini { padding: 11px 14px; font-size: 9px; }
+  .bt-confirm-actions .pdf-mini:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 </style>
 </head>
 <body>
@@ -1145,19 +1182,49 @@ function scheduleCloudSync() {
   cloudSyncTimer = setTimeout(() => { cloudSyncTimer = null; pushToCloud(passphrase); }, 1500);
 }
 
+/* Skip-if-identical: a fingerprint of the last backup known to be in the cloud (for this passphrase)
+   is kept in localStorage. "exportedAt" changes on every build, so it is left out of the comparison. */
+const CLOUD_SIG_KEY = "bt-cloud-lastsig-v1";
+function hashStr(str) { // cyrb53: small, fast, plenty for change detection
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+function cloudSigOf(passphrase, payload) {
+  const { exportedAt, ...rest } = payload;
+  return `${hashStr(passphrase)}:${hashStr(JSON.stringify(rest))}`;
+}
+function getLastCloudSig() { try { return localStorage.getItem(CLOUD_SIG_KEY); } catch (err) { return null; } }
+function setLastCloudSig(sig) { safeLocalStorageSet(CLOUD_SIG_KEY, sig); }
+// Call right after local data was just replaced by the cloud copy: local == cloud, so nothing needs pushing.
+function markCloudInSync(passphrase) { try { setLastCloudSig(cloudSigOf(passphrase, buildBackupPayload())); } catch (err) { /* ignore */ } }
+
+// Returns "pushed", "skipped" (identical to what the cloud already has) or "error".
 async function pushToCloud(passphrase) {
+  let payload, sig;
+  try { payload = buildBackupPayload(); sig = cloudSigOf(passphrase, payload); } catch (err) { setCloudStatus("error"); return "error"; }
+  if (sig === getLastCloudSig()) { setCloudStatus("synced"); return "skipped"; }
   setCloudStatus("syncing");
   try {
     const res = await fetch(`${WORKER_URL}/api/sync/push`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ passphrase, data: buildBackupPayload() }),
+      body: JSON.stringify({ passphrase, data: payload }),
     });
     if (!res.ok) throw new Error(`push failed: ${res.status}`);
+    setLastCloudSig(sig);
     setCloudStatus("synced");
+    return "pushed";
   } catch (err) {
     console.warn("Cloud sync failed", err);
     setCloudStatus("error");
+    return "error";
   }
 }
 
@@ -1167,8 +1234,11 @@ window.addEventListener("beforeunload", () => {
   const passphrase = getStoredPassphrase();
   if (!passphrase || cloudSyncTimer === null) return;
   clearTimeout(cloudSyncTimer);
-  const body = JSON.stringify({ passphrase, data: buildBackupPayload() });
-  navigator.sendBeacon(`${WORKER_URL}/api/sync/push`, new Blob([body], { type: "application/json" }));
+  const payload = buildBackupPayload();
+  const sig = cloudSigOf(passphrase, payload);
+  if (sig === getLastCloudSig()) return;
+  const body = JSON.stringify({ passphrase, data: payload });
+  if (navigator.sendBeacon(`${WORKER_URL}/api/sync/push`, new Blob([body], { type: "application/json" }))) setLastCloudSig(sig);
 });
 
 /* ---- fixed top-right cluster: status badge (left) + ACCOUNT button (right),
@@ -1219,7 +1289,7 @@ function showLoginGate() {
       if (!res.ok) throw new Error(`pull failed: ${res.status}`);
       const { data } = await res.json();
       storePassphrase(val);
-      if (data && Object.keys(data).length > 0) applyBackupPayload(data);
+      if (data && Object.keys(data).length > 0) { applyBackupPayload(data); markCloudInSync(val); }
       setCloudStatus("synced");
       closeLoginGate();
       render();
@@ -2096,8 +2166,25 @@ function sanitizePdfs(raw) {
         .map((b, idx) => {
           const start = Math.round(Number(b.start));
           const end = Number(b.end) > start ? Math.round(Number(b.end)) : null;
-          return { id: b.id, title: b.title, desc: typeof b.desc === "string" ? b.desc : "", start, end, color: /^#[0-9a-fA-F]{6}$/.test(b.color) ? b.color : PDF_COLORS[idx % PDF_COLORS.length], createdAt: Number(b.createdAt) || Date.now() };
+          const nb = { id: b.id, title: b.title, desc: typeof b.desc === "string" ? b.desc : "", start, end, color: /^#[0-9a-fA-F]{6}$/.test(b.color) ? b.color : PDF_COLORS[idx % PDF_COLORS.length], createdAt: Number(b.createdAt) || Date.now() };
+          if (typeof b.parent === "string" && b.parent) nb.parent = b.parent;
+          return nb;
         });
+      // Parent links must point at a real bookmark in the same PDF and never loop back on themselves.
+      const arr = out.bookmarks[p.id];
+      const byId = {};
+      arr.forEach((b) => { byId[b.id] = b; });
+      arr.forEach((b) => {
+        if (b.parent === undefined) return;
+        if (b.parent === b.id || !byId[b.parent]) { delete b.parent; return; }
+        const seen = new Set([b.id]);
+        let cur = byId[b.parent];
+        while (cur) {
+          if (seen.has(cur.id)) { delete b.parent; break; }
+          seen.add(cur.id);
+          cur = cur.parent ? byId[cur.parent] : null;
+        }
+      });
     });
   }
   if (raw.prefs && typeof raw.prefs === "object") {
@@ -2118,17 +2205,20 @@ function savePdfs() {
   safeLocalStorageSet(PDFS_KEY, JSON.stringify(state.pdfs));
   scheduleCloudSync();
 }
+// Reading position (current page / last opened) is saved on this device only -- it never triggers a cloud push.
+// It still rides along inside the next real push, and the SAVE PAGE button in the reader pushes it on demand.
+function savePdfsLocal() { safeLocalStorageSet(PDFS_KEY, JSON.stringify(state.pdfs)); }
 // Page-turn saves are debounced so flipping quickly doesn't hammer storage.
 let pdfProgressTimer = null;
 function schedulePdfProgressSave() {
   clearTimeout(pdfProgressTimer);
-  pdfProgressTimer = setTimeout(() => { pdfProgressTimer = null; savePdfs(); }, 700);
+  pdfProgressTimer = setTimeout(() => { pdfProgressTimer = null; savePdfsLocal(); }, 700);
 }
 function flushPdfProgress() {
   if (pdfProgressTimer === null) return;
   clearTimeout(pdfProgressTimer);
   pdfProgressTimer = null;
-  savePdfs();
+  savePdfsLocal();
 }
 window.addEventListener("beforeunload", () => {
   if (pdfProgressTimer === null) return;
@@ -2239,12 +2329,53 @@ async function handlePdfFiles(fileList) {
   render();
 }
 
+/* In-app confirmation dialog (promise based). Used instead of window.confirm(), which some
+   browsers / installed-app views silently suppress. Focus starts on CANCEL so a stray Enter is safe. */
+function askConfirm(message, opts = {}) {
+  return new Promise((resolve) => {
+    const prevFocus = document.activeElement;
+    const danger = opts.danger !== false;
+    const cancelBtn = el("button", { class: "pdf-mini", type: "button", text: "CANCEL" });
+    const okBtn = el("button", { class: danger ? "pdf-mini danger" : "pdf-mini go", type: "button", text: opts.confirmLabel || "DELETE" });
+    const overlay = el("div", { class: "bt-confirm-overlay", role: "alertdialog", "aria-modal": "true" }, [
+      el("div", { class: "bt-confirm-box" }, [
+        el("div", { class: "bt-confirm-title", text: opts.title || (danger ? "ARE YOU SURE?" : "CONFIRM") }),
+        el("div", { class: "bt-confirm-msg", text: message }),
+        el("div", { class: "bt-confirm-actions" }, [cancelBtn, okBtn]),
+      ]),
+    ]);
+    let finished = false;
+    const done = (v) => {
+      if (finished) return;
+      finished = true;
+      document.removeEventListener("keydown", onKey, true);
+      overlay.remove();
+      try { if (prevFocus && prevFocus.focus) prevFocus.focus(); } catch (e) { /* ignore */ }
+      resolve(v);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); return; }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        (document.activeElement === cancelBtn ? okBtn : cancelBtn).focus();
+      }
+      e.stopPropagation(); // keep reader shortcuts (B, W, ...) from firing behind the dialog
+    };
+    document.addEventListener("keydown", onKey, true);
+    cancelBtn.addEventListener("click", () => done(false));
+    okBtn.addEventListener("click", () => done(true));
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) done(false); });
+    document.body.appendChild(overlay);
+    cancelBtn.focus();
+  });
+}
+
 async function attachPdfFile(id, file) {
   const p = findPdf(id);
   if (!p) return;
   if (!ensurePdfEngine()) { alert("The PDF engine couldn't load. Connect to the internet once and reload, then try again."); return; }
   if (file.name !== p.name || (p.size && file.size !== p.size)) {
-    const ok = confirm(`This file ("${file.name}", ${formatBytes(file.size)}) differs from the one these bookmarks were made on ("${p.name}", ${formatBytes(p.size)}).\n\nBookmarks use page numbers, so attach only if the pages match. Attach anyway?`);
+    const ok = await askConfirm(`This file ("${file.name}", ${formatBytes(file.size)}) differs from the one these bookmarks were made on ("${p.name}", ${formatBytes(p.size)}).\n\nBookmarks use page numbers, so attach only if the pages match. Attach anyway?`, { title: "FILE MISMATCH", confirmLabel: "ATTACH", danger: false });
     if (!ok) return;
   }
   pdfBusy = `Saving "${file.name}"\u2026`;
@@ -2266,7 +2397,7 @@ async function attachPdfFile(id, file) {
 async function removePdfFileOnly(id) {
   const p = findPdf(id);
   if (!p) return;
-  if (!confirm(`Free the stored file for "${p.name}"? Your bookmarks and progress stay, and you can attach the file again later.`)) return;
+  if (!(await askConfirm(`Free the stored file for "${p.name}"?\n\nYour bookmarks and progress stay, and you can attach the file again later.`, { title: "FREE STORED FILE?", confirmLabel: "FREE FILE" }))) return;
   try { await idbDeleteBlob(id); } catch (err) { console.warn(err); }
   pdfLocalIds.delete(id);
   render();
@@ -2275,7 +2406,7 @@ async function deletePdfEntirely(id) {
   const p = findPdf(id);
   if (!p) return;
   const n = pdfBookmarks(id).length;
-  if (!confirm(`Delete "${p.name}" and its ${n} bookmark${n === 1 ? "" : "s"}? This can't be undone.`)) return;
+  if (!(await askConfirm(`Delete "${p.name}" and its ${n} bookmark${n === 1 ? "" : "s"}?\n\nThis can't be undone.`, { title: "DELETE PDF?", confirmLabel: "DELETE" }))) return;
   try { await idbDeleteBlob(id); } catch (err) { console.warn(err); }
   pdfLocalIds.delete(id);
   state.pdfs.library = state.pdfs.library.filter((x) => x.id !== id);
@@ -2447,7 +2578,7 @@ async function openPdfReader(id, startPage) {
     panelOpen: state.pdfs.prefs.panelOpen, formOpen: false,
     scrollerEl: null, pagesEl: null, pageInput: null, panelEl: null, panelBtn: null,
     listEl: null, countEl: null, sectionEl: null, titleIn: null,
-    bmFilter: "", expanded: new Set(), editingId: null,
+    bmFilter: "", expanded: new Set(), openKids: new Set(), editingId: null, bmDragActive: false, bmPress: false,
     draft: { title: "", desc: "", start: "", end: "", color: null },
   };
   pdfSession = s;
@@ -2472,7 +2603,7 @@ async function openPdfReader(id, startPage) {
     meta.lastPage = s.page;
     meta.lastOpenedAt = Date.now();
     state.pdfs.lastOpenedId = id;
-    savePdfs();
+    savePdfsLocal();
   } catch (err) {
     console.error("Open PDF failed", err);
     if (pdfSession !== s) return;
@@ -2674,9 +2805,19 @@ function bmColor(b) { return b.color || PDF_COLORS[0]; }
 
 function pdfSectionText(s) {
   const inside = pdfBookmarks(s.id).filter((b) => bmContainsPage(b, s.page)).sort((a, b) => b.start - a.start)[0];
-  if (!inside) return "";
-  if (inside.end) return `IN: ${inside.title} · page ${s.page - inside.start + 1} of ${inside.end - inside.start + 1}`;
-  return `BOOKMARKED: ${inside.title}`;
+  if (!inside) return null;
+  if (inside.end) return { title: `IN: ${inside.title}`, pages: `p.${s.page - inside.start + 1}/${inside.end - inside.start + 1}` };
+  return { title: `BOOKMARKED: ${inside.title}`, pages: "" };
+}
+// One line: the title truncates with an ellipsis, the page counter always stays visible.
+function paintPdfSectionLine(s) {
+  if (!s || !s.sectionEl) return;
+  const info = pdfSectionText(s);
+  s.sectionEl.textContent = "";
+  s.sectionEl.title = info ? `${info.title}${info.pages ? " · " + info.pages : ""}` : "";
+  if (!info) return;
+  s.sectionEl.appendChild(el("span", { class: "pdf-section-title", text: info.title }));
+  if (info.pages) s.sectionEl.appendChild(el("span", { class: "pdf-section-pages", text: `· ${info.pages}` }));
 }
 // Cheap update used while scrolling: toggles highlight only, never rebuilds the list
 // (a rebuild would wipe anything half-typed in an edit form).
@@ -2690,7 +2831,7 @@ function updatePdfActiveMarks() {
     const b = all.find((x) => x.id === id);
     if (b) node.classList.toggle("active", bmContainsPage(b, s.page));
   });
-  if (s.sectionEl) s.sectionEl.textContent = pdfSectionText(s);
+  paintPdfSectionLine(s);
 }
 // Coloured rail along the left edge of every page that belongs to a bookmark.
 function paintPdfRails() {
@@ -2707,24 +2848,161 @@ function paintPdfRails() {
     (per[i] || []).forEach((c) => rail.appendChild(el("span", { class: "pdf-rail-bar", style: `background:${c}` })));
   }
 }
+const bmByPos = (a, b) => (a.start - b.start) || (a.createdAt - b.createdAt);
+// All ids below `id` in the bookmark tree (children, grandchildren, ...).
+function bmDescendantIds(list, id) {
+  const out = new Set();
+  const stack = [id];
+  while (stack.length) {
+    const cur = stack.pop();
+    list.forEach((x) => { if (x.parent === cur && !out.has(x.id)) { out.add(x.id); stack.push(x.id); } });
+  }
+  return out;
+}
 function paintPdfBookmarks() {
   const s = pdfSession;
   if (!s || !s.listEl) return;
   const all = pdfBookmarks(s.id);
   const words = (s.bmFilter || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const sorted = all.slice().sort((a, b) => (a.start - b.start) || (a.createdAt - b.createdAt));
-  const shown = sorted.filter((b) => {
-    const hay = `${b.title} ${b.desc}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
-  });
+  let shown;
+  if (words.length) {
+    // Filtering: plain flat list of every match, wherever it sits in the tree.
+    shown = all.slice().sort(bmByPos).filter((b) => {
+      const hay = `${b.title} ${b.desc}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+  } else {
+    // Tree order, but drawn flat (no indent): a bookmark's children appear right below it when its dropdown is open.
+    const ids = new Set(all.map((b) => b.id));
+    shown = [];
+    const walk = (parentId, guard) => {
+      all.filter((b) => (parentId === null ? (!b.parent || !ids.has(b.parent)) : b.parent === parentId))
+        .sort(bmByPos)
+        .forEach((b) => {
+          shown.push(b);
+          if (s.openKids.has(b.id) && guard < 50) walk(b.id, guard + 1);
+        });
+    };
+    walk(null, 0);
+  }
   s.countEl.textContent = words.length ? `${shown.length}/${all.length}` : String(all.length);
   s.listEl.innerHTML = "";
   if (shown.length === 0) {
     s.listEl.appendChild(el("div", { class: "cal-empty-note", text: all.length ? "No bookmarks match." : "No bookmarks yet. Press + to add one." }));
   }
   shown.forEach((b) => s.listEl.appendChild(s.editingId === b.id ? bmEditForm(b) : bmRow(b)));
-  if (s.sectionEl) s.sectionEl.textContent = pdfSectionText(s);
+  paintPdfSectionLine(s);
 }
+// Press-and-drag a bookmark onto another one to make it a sub-bookmark (mouse: drag; touch: long-press, then drag).
+function bmAttachDrag(head, item, b) {
+  const s = pdfSession;
+  head.addEventListener("contextmenu", (e) => { if (s.bmPress || s.bmDragActive) e.preventDefault(); });
+  head.addEventListener("pointerdown", (e) => {
+    if (s.bmDragActive || s.bmPress) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (e.target.closest && e.target.closest(".bm-toggle, .bm-kids")) return;
+    const isTouch = e.pointerType !== "mouse";
+    const pid = e.pointerId;
+    const sx = e.clientX, sy = e.clientY;
+    let lastX = sx, lastY = sy;
+    let dragging = false, timer = null, ghost = null, rootZone = null, raf = 0, targetId = null, hotEl = null;
+    const blocked = bmDescendantIds(pdfBookmarks(s.id), b.id);
+    blocked.add(b.id);
+    s.bmPress = true;
+
+    const setHot = (node) => {
+      if (hotEl === node) return;
+      if (hotEl) hotEl.classList.remove("bm-drop-target", "on");
+      hotEl = node;
+      if (hotEl) hotEl.classList.add(hotEl.classList.contains("bm-root-drop") ? "on" : "bm-drop-target");
+    };
+    const updateTarget = () => {
+      if (ghost) { ghost.style.left = `${lastX + 12}px`; ghost.style.top = `${lastY + 12}px`; }
+      const hit = document.elementFromPoint(lastX, lastY);
+      const zone = hit && hit.closest ? hit.closest(".bm-root-drop") : null;
+      const row = hit && hit.closest ? hit.closest(".bm-item[data-bm-id]") : null;
+      if (zone) { targetId = "ROOT"; setHot(zone); return; }
+      if (row && s.listEl && s.listEl.contains(row)) {
+        const id = row.getAttribute("data-bm-id");
+        if (!blocked.has(id)) { targetId = id; setHot(row); return; }
+      }
+      targetId = null;
+      setHot(null);
+    };
+    const tick = () => {
+      if (!dragging) return;
+      const r = s.listEl.getBoundingClientRect();
+      if (lastY < r.top + 36) s.listEl.scrollTop -= 10;
+      else if (lastY > r.bottom - 36) s.listEl.scrollTop += 10;
+      updateTarget();
+      raf = requestAnimationFrame(tick);
+    };
+    const begin = () => {
+      dragging = true;
+      s.bmDragActive = true;
+      item.classList.add("bm-dragging");
+      ghost = el("div", { class: "bm-ghost", text: b.title });
+      document.body.appendChild(ghost);
+      if (b.parent && !(s.bmFilter || "").trim()) {
+        rootZone = el("div", { class: "bm-root-drop", text: "DROP HERE FOR TOP LEVEL" });
+        s.listEl.insertBefore(rootZone, s.listEl.firstChild);
+      }
+      try { head.setPointerCapture(pid); } catch (err) { /* ignore */ }
+      if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) { /* ignore */ } }
+      updateTarget();
+      raf = requestAnimationFrame(tick);
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(raf);
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+      if (ghost) ghost.remove();
+      if (rootZone) rootZone.remove();
+      setHot(null);
+      item.classList.remove("bm-dragging");
+      s.bmPress = false;
+      s.bmDragActive = false;
+    };
+    const swallowClick = () => {
+      const eat = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+      window.addEventListener("click", eat, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", eat, true), 80);
+    };
+    const onMove = (ev) => {
+      if (ev.pointerId !== pid) return;
+      lastX = ev.clientX; lastY = ev.clientY;
+      if (!dragging) {
+        const moved = Math.hypot(lastX - sx, lastY - sy);
+        if (isTouch) { if (moved > 10) cleanup(); return; } // finger moved first = the person is scrolling
+        if (moved > 6) begin(); else return;
+      }
+      ev.preventDefault();
+      updateTarget();
+    };
+    const onUp = (ev) => {
+      if (ev.pointerId !== pid) return;
+      const wasDragging = dragging;
+      const target = targetId;
+      cleanup();
+      if (!wasDragging) return;
+      swallowClick();
+      if (!target) return;
+      const newParent = target === "ROOT" ? null : target;
+      if ((b.parent || null) === newParent) return;
+      if (newParent) { b.parent = newParent; s.openKids.add(newParent); } else { delete b.parent; }
+      savePdfs();
+      paintPdfBookmarks();
+    };
+    const onCancel = (ev) => { if (ev.pointerId === pid) cleanup(); };
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onCancel, true);
+    if (isTouch) timer = setTimeout(() => { if (!dragging) begin(); }, 380);
+  });
+}
+
 function bmRow(b) {
   const s = pdfSession;
   const open = s.expanded.has(b.id);
@@ -2732,24 +3010,56 @@ function bmRow(b) {
     if (s.expanded.has(b.id)) s.expanded.delete(b.id); else s.expanded.add(b.id);
     paintPdfBookmarks();
   };
+  const all = pdfBookmarks(s.id);
+  const kids = all.filter((x) => x.parent === b.id);
+  const filtering = !!(s.bmFilter || "").trim();
+  const kidsOpen = s.openKids.has(b.id);
   const head = el("div", { class: "bm-head" }, [
     el("button", { class: "bm-toggle", text: open ? "−" : "+", "aria-label": open ? "Hide description" : "Show description", onclick: toggle }),
     el("button", { class: "bm-title", title: b.title, text: b.title, onclick: () => scrollToPdfPage(b.start) }),
     el("span", { class: "bm-pages", text: fmtRange(b) }),
   ]);
+  if (kids.length && !filtering) {
+    head.appendChild(el("button", {
+      class: kidsOpen ? "bm-kids on" : "bm-kids",
+      title: kidsOpen ? "Hide sub-bookmarks" : `Show ${kids.length} sub-bookmark${kids.length === 1 ? "" : "s"}`,
+      "aria-label": kidsOpen ? "Hide sub-bookmarks" : "Show sub-bookmarks",
+      "aria-expanded": kidsOpen ? "true" : "false",
+      onclick: () => {
+        if (s.openKids.has(b.id)) s.openKids.delete(b.id); else s.openKids.add(b.id);
+        paintPdfBookmarks();
+      },
+    }, [el("span", { class: "bm-caret" }), el("span", { text: String(kids.length) })]));
+  }
+  const cls = ["bm-item"];
+  if (bmContainsPage(b, s.page)) cls.push("active");
+  if (b.parent && all.some((x) => x.id === b.parent)) cls.push("sub");
   const item = el("div", {
-    class: bmContainsPage(b, s.page) ? "bm-item active" : "bm-item",
+    class: cls.join(" "),
     style: `--bm:${bmColor(b)}`,
     "data-bm-id": b.id,
   }, [head]);
+  bmAttachDrag(head, item, b);
   if (open) {
     item.appendChild(el("div", { class: "bm-desc", text: b.desc || "No description." }));
     item.appendChild(el("div", { class: "bm-actions" }, [
       el("button", { class: "pdf-mini", text: "EDIT", onclick: () => { s.editingId = b.id; paintPdfBookmarks(); } }),
-      el("button", { class: "pdf-mini danger", text: "DELETE", onclick: () => {
-        if (!confirm(`Delete bookmark "${b.title}"?`)) return;
-        state.pdfs.bookmarks[s.id] = pdfBookmarks(s.id).filter((x) => x.id !== b.id);
-        s.expanded.delete(b.id);
+      ...(b.parent ? [el("button", { class: "pdf-mini", text: "UNNEST", title: "Move back to the top level", onclick: () => {
+        delete b.parent;
+        savePdfs();
+        paintPdfBookmarks();
+      } })] : []),
+      el("button", { class: "pdf-mini danger", text: "DELETE", onclick: async () => {
+        const gone = bmDescendantIds(pdfBookmarks(s.id), b.id);
+        const n = gone.size;
+        const msg = n
+          ? `Delete bookmark "${b.title}" and its ${n} sub-bookmark${n === 1 ? "" : "s"}?\n\nThis can't be undone.`
+          : `Delete bookmark "${b.title}"?\n\nThis can't be undone.`;
+        if (!(await askConfirm(msg, { title: "DELETE BOOKMARK?", confirmLabel: "DELETE" }))) return;
+        if (pdfSession !== s) return;
+        gone.add(b.id);
+        state.pdfs.bookmarks[s.id] = pdfBookmarks(s.id).filter((x) => !gone.has(x.id));
+        gone.forEach((id) => { s.expanded.delete(id); s.openKids.delete(id); });
         savePdfs();
         paintPdfBookmarks();
         paintPdfRails();
@@ -2889,6 +3199,7 @@ function buildPdfPanel(s) {
   filterIn.value = s.bmFilter;
   filterIn.addEventListener("input", () => { s.bmFilter = filterIn.value; paintPdfBookmarks(); });
   s.listEl = el("div", { class: "pdf-bm-list" });
+  s.listEl.addEventListener("touchmove", (e) => { if (s.bmDragActive && e.cancelable) e.preventDefault(); }, { passive: false });
 
   s.panelEl = el("div", { class: "pdf-panel", style: `display:${s.panelOpen ? "flex" : "none"}` }, [
     el("div", { class: "pdf-panel-head" }, [
@@ -2947,6 +3258,26 @@ function renderPdfReader() {
     barEl.style.height = `${Math.round(PDF_BAR_BASE * sc)}px`;
     Array.from(barEl.children).forEach((c) => { if (c.classList.contains("pdf-bar-grip")) return; c.style.zoom = String(sc); });
   };
+  const recordBtn = ctl("SAVE PAGE", async (btn) => {
+    const meta = findPdf(s.id);
+    if (!meta || btn.disabled) return;
+    meta.lastPage = s.page;
+    clearTimeout(pdfProgressTimer);
+    pdfProgressTimer = null;
+    savePdfsLocal();
+    const pass = getStoredPassphrase();
+    btn.disabled = true;
+    btn.textContent = "SAVING\u2026";
+    let label = "SAVED \u2713";
+    if (!pass) label = "SAVED (LOCAL)";
+    else {
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = null;
+      if ((await pushToCloud(pass)) === "error") label = "SYNC FAILED";
+    }
+    btn.textContent = label;
+    setTimeout(() => { btn.textContent = "SAVE PAGE"; btn.disabled = false; }, 1600);
+  }, false, "Record the page you are on and sync it to your account");
   const resetBtn = ctl("RESET BAR", () => { prefs.barScale = 1; savePdfs(); applyBar(); }, false, "Put the top bar back to its default size");
   const grip = el("div", { class: "pdf-bar-grip", title: "Drag to resize the bar \u00b7 double-click to reset" });
   grip.addEventListener("pointerdown", (e) => {
@@ -2984,7 +3315,7 @@ function renderPdfReader() {
       s.pageInput,
       el("span", { class: "pdf-of", text: `/ ${s.numPages}` }),
     ]),
-    el("div", { class: "pdf-bar-right" }, [resetBtn, invertBtn, s.panelBtn]),
+    el("div", { class: "pdf-bar-right" }, [recordBtn, resetBtn, invertBtn, s.panelBtn]),
     grip,
   ].forEach((c) => barEl.appendChild(c));
   applyBar();
@@ -3291,7 +3622,8 @@ function goSubject(subject) { state.nav = { level: "subject", subject, moduleInd
 function goModule(subject, moduleIndex) { state.nav = { level: "module", subject, moduleIndex, chapterIdx: null }; render(); }
 function goChapter(subject, moduleIndex, chapterIdx) { state.nav = { level: "chapter", subject, moduleIndex, chapterIdx }; render(); }
 function goHeatmap() { state.nav = { level: "heatmap", subject: null, moduleIndex: null, chapterIdx: null }; render(); }
-function goPyq() { state.nav = { level: "pyqs" }; render(); }
+function goPyq() { state.nav = { level: "pyqs", from: "stats" }; render(); }
+function goPyqTop() { state.nav = { level: "pyqs", from: "top" }; render(); }
 function goStats() { state.nav = { level: "stats", statsPeriod: "day", statsOffset: 0 }; state.statsWeekOffset = 0; render(); }
 function shiftWeekGlance(delta) {
   state.statsWeekOffset = Math.max(0, (state.statsWeekOffset || 0) + delta);
@@ -3306,7 +3638,7 @@ function goBack() {
   else if (n.level === "heatmap") goLanding();
   else if (n.level === "calendar") goLanding();
   else if (n.level === "stats") goLanding();
-  else if (n.level === "pyqs") goStats();
+  else if (n.level === "pyqs") { if (n.from === "top") goLanding(); else goStats(); }
   else if (n.level === "timer") goLanding();
   else if (n.level === "pdfs") goLanding();
   else if (n.level === "pdfreader") goPdfs();
@@ -3729,6 +4061,7 @@ function render() {
     el("button", { class: "toolbtn", text: "HEATMAP", onclick: goHeatmap }),
     el("button", { class: "toolbtn", text: "CALENDAR", onclick: goCalendar }),
     el("button", { class: "toolbtn", text: "STATS", onclick: goStats }),
+    el("button", { class: "toolbtn", text: "PYQ", title: "PYQ progress", onclick: goPyqTop }),
     el("button", { class: "toolbtn", text: "TIMER", onclick: goTimer }),
     el("button", { class: "toolbtn", text: "PDF", onclick: goPdfs }),
   ]);
@@ -4302,7 +4635,8 @@ function buildPyqLegend(t, max) {
 
 function renderPyqPage() {
   const wrap = el("div");
-  wrap.appendChild(crumbs(["Home", "Stats", "PYQs"], (i) => { if (i === 0) goHome(); else if (i === 1) goStats(); }));
+  const viaStats = state.nav.from !== "top";
+  wrap.appendChild(crumbs(viaStats ? ["Home", "Stats", "PYQs"] : ["Home", "PYQs"], (i) => { if (i === 0) goHome(); else if (i === 1 && viaStats) goStats(); }));
 
   // ---- progress panel: 1 ring (overall) + 3 bars (subjects) ----
   const oDone = pyqOverallDone(), oTotal = pyqOverallTotal();
@@ -5202,6 +5536,7 @@ async function initApp() {
         // state up to seed the cloud copy.
         if (data && Object.keys(data).length > 0) {
           applyBackupPayload(data);
+          markCloudInSync(getStoredPassphrase());
         } else {
           scheduleCloudSync();
         }
