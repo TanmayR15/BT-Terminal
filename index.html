@@ -2832,7 +2832,21 @@ function persistAllInk(next, prev) {
   Object.keys(next).forEach((id) => idbPutInk(id, next[id]).catch((e) => console.warn(e)));
   Object.keys(prev || {}).forEach((id) => { if (!next[id]) idbDeleteInk(id).catch((e) => console.warn(e)); });
 }
+// Drawings are saved on this device straight away, but only go to the cloud when you press SYNC DRAWINGS
+// or turn DRAW off (or leave the reader) -- never stroke by stroke.
+let inkUnsynced = false;
+async function inkPushNow() {
+  flushAllInk();
+  const pass = getStoredPassphrase();
+  if (!pass) { inkUnsynced = false; return "local"; }
+  clearTimeout(cloudSyncTimer);
+  cloudSyncTimer = null;
+  const r = await pushToCloud(pass);
+  if (r !== "error") inkUnsynced = false;
+  return r;
+}
 function markInkDirty(id) {
+  inkUnsynced = true;
   clearTimeout(inkTimers[id]);
   inkTimers[id] = setTimeout(() => flushInk(id), 600);
 }
@@ -2840,7 +2854,6 @@ function flushInk(id) {
   if (inkTimers[id] !== undefined) { clearTimeout(inkTimers[id]); delete inkTimers[id]; }
   const data = state.pdfs.ink[id];
   (data ? idbPutInk(id, data) : idbDeleteInk(id)).catch((err) => console.warn("Could not save drawings", err));
-  scheduleCloudSync();
 }
 function flushAllInk() { Object.keys(inkTimers).forEach(flushInk); }
 window.addEventListener("beforeunload", flushAllInk);
@@ -3138,8 +3151,10 @@ function inkTextClick(s, i, pageEl, e) {
 /* ---- the drawing toolbar ---- */
 function inkColorKey() { return pdfDraw.tool === "hl" ? "hl" : pdfDraw.tool === "text" ? "text" : "pen"; }
 function setPdfDraw(on) {
+  const was = pdfDraw.on;
   pdfDraw.on = !!on;
   inkSyncUi();
+  if (was && !pdfDraw.on && inkUnsynced) inkPushNow();   // turning DRAW off syncs anything not synced yet
 }
 function inkUpdateEraserCursor() {
   const s = pdfSession;
@@ -3250,12 +3265,21 @@ function buildPdfDrawBar(s) {
   u.undo = btn("UNDO", "Undo (Ctrl+Z)", inkUndo);
   u.redo = btn("REDO", "Redo (Ctrl+Y)", inkRedo);
   u.clear = btn("CLEAR PAGE", "Remove all drawing on the page you are looking at (you can undo it)", inkClearPage);
+  u.sync = btn("SYNC DRAWINGS", "Send your drawings to your account now (turning DRAW off does this too)", async () => {
+    if (u.sync.disabled) return;
+    inkCommitText();
+    u.sync.disabled = true;
+    u.sync.textContent = "SAVING\u2026";
+    const r = await inkPushNow();
+    u.sync.textContent = r === "error" ? "SYNC FAILED" : r === "local" ? "SAVED (LOCAL)" : "SYNCED \u2713";
+    setTimeout(() => { u.sync.textContent = "SYNC DRAWINGS"; u.sync.disabled = false; }, 1600);
+  });
   u.save = btn("EXPORT PDF", "Download a copy of this PDF with your drawings on it", inkExportPdf);
   s.drawUi = u;
   inkBuildSwatches();
   const sep = () => el("span", { class: "pdf-draw-sep" });
   [u.pen, u.hl, u.eraser, u.text, u.eraseMode, sep(), u.prev, u.slider, u.sizeVal, sep(), u.swatches, sep(), u.undo, u.redo, u.clear,
-    el("span", { class: "pdf-draw-fill" }), u.save].forEach((c) => bar.appendChild(c));
+    el("span", { class: "pdf-draw-fill" }), u.sync, u.save].forEach((c) => bar.appendChild(c));
   s.drawBarEl = bar;
   return bar;
 }
@@ -3505,6 +3529,7 @@ function closePdfSession() {
   if (s.blobUrl) URL.revokeObjectURL(s.blobUrl);
   flushPdfProgress();
   flushAllInk();
+  if (inkUnsynced) inkPushNow();
 }
 
 async function openPdfReader(id, startPage) {
