@@ -808,6 +808,7 @@
   .pdf-mini.go { border-color: var(--maths); color: var(--maths); }
   .pdf-mini.danger { border-color: var(--physics); color: var(--physics); }
 
+  .bm-item.ctx { opacity: 0.55; }
   .bm-item { --bm: var(--chemistry); border: 2px solid var(--panel-edge); border-left: 6px solid var(--bm); background: var(--bg); padding: 8px; margin-bottom: 8px; }
   .bm-item.active { border-color: var(--bm); background: color-mix(in srgb, var(--bm) 22%, var(--bg)); }
   .bm-head { display: flex; align-items: center; gap: 8px; }
@@ -3554,7 +3555,7 @@ async function openPdfReader(id, startPage) {
     panelOpen: state.pdfs.prefs.panelOpen, formOpen: false,
     scrollerEl: null, pagesEl: null, pageInput: null, panelEl: null, panelBtn: null,
     listEl: null, countEl: null, sectionEl: null, titleIn: null,
-    bmFilter: "", expanded: new Set(), openKids: new Set(), editingId: null, bmDragActive: false, bmPress: false,
+    bmFilter: "", bmAuto: new Set(), bmAutoShut: new Set(), bmCtx: new Set(), expanded: new Set(), openKids: new Set(), editingId: null, bmDragActive: false, bmPress: false,
     undo: [], redo: [], drawUi: null, drawBarEl: null, drawBtn: null, eraserCursor: null, textEd: null, lastPtr: null,
     draft: { title: "", desc: "", start: "", end: "", color: null },
   };
@@ -3847,12 +3848,37 @@ function paintPdfBookmarks() {
   const words = (s.bmFilter || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
   let shown;
   if (words.length) {
-    // Filtering: plain flat list of every match, wherever it sits in the tree.
-    shown = all.slice().sort(bmByPos).filter((b) => {
-      const hay = `${b.title} ${b.desc}`.toLowerCase();
+    // Filtering: a bookmark matches if every word is in its title or description. Matches stay in tree order;
+    // a parent that does not match itself is kept (dimmed) only when one of its sub-bookmarks matches.
+    // Sub-bookmarks with no match are hidden. A match found in the description opens that description.
+    const byId = new Map(all.map((b) => [b.id, b]));
+    const hit = new Set(all.filter((b) => {
+      const hay = `${b.title} ${b.desc || ""}`.toLowerCase();
       return words.every((w) => hay.includes(w));
+    }).map((b) => b.id));
+    const keep = new Set(hit);
+    hit.forEach((id) => {
+      let p = byId.get(id) && byId.get(id).parent, guard = 0;
+      while (p && byId.has(p) && guard++ < 50) { keep.add(p); p = byId.get(p).parent; }
     });
+    s.bmCtx = new Set(Array.from(keep).filter((id) => !hit.has(id)));
+    s.bmAuto = new Set(Array.from(hit).filter((id) => {
+      const d = (byId.get(id).desc || "").toLowerCase();
+      return words.some((w) => d.includes(w)) && !s.bmAutoShut.has(id);
+    }));
+    const ids = new Set(all.map((b) => b.id));
+    shown = [];
+    const walk = (parentId, guard) => {
+      all.filter((b) => (parentId === null ? (!b.parent || !ids.has(b.parent)) : b.parent === parentId))
+        .sort(bmByPos)
+        .forEach((b) => {
+          if (keep.has(b.id)) shown.push(b);
+          if (guard < 50) walk(b.id, guard + 1);
+        });
+    };
+    walk(null, 0);
   } else {
+    s.bmAuto = new Set(); s.bmCtx = new Set();
     // Tree order, but drawn flat (no indent): a bookmark's children appear right below it when its dropdown is open.
     const ids = new Set(all.map((b) => b.id));
     shown = [];
@@ -3986,9 +4012,11 @@ function bmAttachDrag(head, item, b) {
 
 function bmRow(b) {
   const s = pdfSession;
-  const open = s.expanded.has(b.id);
+  const autoOpen = s.bmAuto.has(b.id);
+  const open = s.expanded.has(b.id) || autoOpen;
   const toggle = () => {
-    if (s.expanded.has(b.id)) s.expanded.delete(b.id); else s.expanded.add(b.id);
+    if (autoOpen) { s.bmAutoShut.add(b.id); s.expanded.delete(b.id); }
+    else if (s.expanded.has(b.id)) s.expanded.delete(b.id); else s.expanded.add(b.id);
     paintPdfBookmarks();
   };
   const all = pdfBookmarks(s.id);
@@ -4015,6 +4043,7 @@ function bmRow(b) {
   const cls = ["bm-item"];
   if (bmContainsPage(b, s.page)) cls.push("active");
   if (b.parent && all.some((x) => x.id === b.parent)) cls.push("sub");
+  if (s.bmCtx && s.bmCtx.has(b.id)) cls.push("ctx");
   const item = el("div", {
     class: cls.join(" "),
     style: `--bm:${bmColor(b)}`,
@@ -4178,7 +4207,7 @@ function buildPdfPanel(s) {
   s.sectionEl = el("div", { class: "pdf-section-line" });
   const filterIn = el("input", { class: "pdf-in pdf-bm-filter", type: "text", placeholder: "Filter bookmarks…" });
   filterIn.value = s.bmFilter;
-  filterIn.addEventListener("input", () => { s.bmFilter = filterIn.value; paintPdfBookmarks(); });
+  filterIn.addEventListener("input", () => { s.bmFilter = filterIn.value; s.bmAutoShut = new Set(); paintPdfBookmarks(); });
   s.listEl = el("div", { class: "pdf-bm-list" });
   s.listEl.addEventListener("touchmove", (e) => { if (s.bmDragActive && e.cancelable) e.preventDefault(); }, { passive: false });
 
